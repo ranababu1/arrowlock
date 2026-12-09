@@ -21,7 +21,7 @@ Owner brief: Daily, Weekly and Monthly tournaments on Google Play Games leaderbo
 - Ads follow the same `AdPolicy` rules, counting the tournament level index.
 
 ### Checked
-- **Tests were written but not run on this machine (no Godot binary found).** Nothing is verified until `godot --headless --path . -s tests/run_tests.gd` and `tools/check_tournament_levels.gd` have been run.
+- Windows, Godot 4.7.2: `tests/run_tests.gd` 949 passed, 0 failed. `tools/check_tournament_levels.gd`: 2720 level/transform pairs (both packs, every allowed transform), 0 failed.
 - Not done: any run on a device, real server, Play Console boards.
 
 ## 2026-11-23 — Levels 101–200 frozen; Android update prepared

@@ -3057,10 +3057,11 @@ func _test_tournament_scoring_and_submits() -> void:
 	state.record("daily", "2026-12-10", 2, 140)
 	_check(state.total("daily") == 400 and state.total("weekly") == 0 and state.total("monthly") == 0, "the period score is the sum of the best points; tournaments are separate")
 	var save := SaveService.new("user://test_t_save.json")
+	var coins_before := save.progress.coins
 	var session := TournamentSession.new(service, "weekly")
 	var result := session.record(1, 3, 6, 3, 0, 5.0)
 	_check(not result["ended"] and result["stars"] == 3 and result["points"] == Economy.level_points(3, 5.0, 3) and result["points"] >= 300, "a tournament clear scores like Normal mode")
-	_check(save.progress.coins == 0 and save.progress.cleared_count() == 0, "Normal mode progress is untouched")
+	_check(save.progress.coins == coins_before and save.progress.cleared_count() == 0, "Normal mode progress is untouched")
 	_check(session.next_index(1) == 2 and session.next_index(2) == -1, "the session only opens the next level after a clear")
 	# Submitting to Play Games.
 	var config := "user://test_t_config.json"
