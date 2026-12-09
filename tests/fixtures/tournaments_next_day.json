@@ -1,0 +1,26 @@
+{
+  "server_time": "2026-12-11T08:05:00Z",
+  "tournaments": {
+    "daily": {
+      "period_id": "2026-12-11",
+      "starts_at": "2026-12-11T08:00:00Z",
+      "ends_at": "2026-12-12T08:00:00Z",
+      "seed": "1111111111111111111111111111111111111111111111111111111111111111",
+      "leaderboard_id": null
+    },
+    "weekly": {
+      "period_id": "2026-W50",
+      "starts_at": "2026-12-06T08:00:00Z",
+      "ends_at": "2026-12-13T08:00:00Z",
+      "seed": "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbccccccccccccccccdddddddddddddddd",
+      "leaderboard_id": null
+    },
+    "monthly": {
+      "period_id": "2026-12",
+      "starts_at": "2026-12-01T08:00:00Z",
+      "ends_at": "2027-01-01T08:00:00Z",
+      "seed": "ffffffffffffffff0000000000000000ffffffffffffffff0000000000000000",
+      "leaderboard_id": "CgkI_monthly_dec"
+    }
+  }
+}

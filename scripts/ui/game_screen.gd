@@ -5,6 +5,8 @@ extends Control
 
 signal menu_requested
 signal next_requested(index: int)
+## A tournament level was cleared and counted (the total may be sent).
+signal tournament_cleared(kind: String)
 
 const LOW_MOVES_RATIO := 0.25
 const MID_MOVES_RATIO := 0.5
@@ -29,6 +31,8 @@ var _progress: Progress
 var _save: SaveService
 var _audio: AudioManager  ## optional; null in tests that do not need sound
 var _ads: Ads  ## optional; null in tests and anywhere without ads
+var _session: TournamentSession  ## null in Normal mode
+var _reconnect_timer: Timer
 
 var _title: Label
 var _world_caption: Label
@@ -56,10 +60,12 @@ var _overlay_kind := ""
 
 
 ## Call after adding to the tree.
-func setup(levels: Array[Dictionary], index: int, progress: Progress, save: SaveService, audio: AudioManager = null, ads: Ads = null) -> void:
+## `session` makes it a tournament round: `levels` and `index` come from it.
+func setup(levels: Array[Dictionary], index: int, progress: Progress, save: SaveService, audio: AudioManager = null, ads: Ads = null, session: TournamentSession = null) -> void:
 	_audio = audio
 	_ads = ads
-	_levels = levels
+	_session = session
+	_levels = session.levels if session != null else levels
 	_index = index
 	_progress = progress
 	_save = save
@@ -159,6 +165,9 @@ func restart() -> void:
 
 
 func press_next() -> void:
+	if _session != null and _session_gate() != TournamentService.GATE_OK:
+		_session.service.fetch()
+		return
 	var next := _next_index()
 	if next == -1:
 		menu_requested.emit()
@@ -169,6 +178,9 @@ func press_next() -> void:
 ## Index of the next playable level, or -1 if there is none (end of the pack
 ## or the next world is still locked).
 func _next_index() -> int:
+	if _session != null:
+		var next_one := _session.next_index(_index + 1)  # 1-based, -1 for none
+		return next_one - 1 if next_one != -1 else -1
 	var next := _index + 1
 	if next < _levels.size() and _progress.is_level_unlocked(_levels[next]["id"]):
 		return next
@@ -382,8 +394,12 @@ func _load_level() -> void:
 		_sfx("tap_blocked")
 		_note.text = WRONG_COLOR_NOTE
 		Haptics.buzz(_progress, Haptics.BLOCKED_MS))
-	if not controller.start(level["board"], level["moves_limit"], Difficulty.countdown_for(level["id"]),
-			Difficulty.flip_period_for(level["id"]), int(level.get("colors", 0))):
+	var fixed_order: Array[int] = []
+	fixed_order.assign(level.get("color_order", []))
+	controller.fixed_color_order = fixed_order
+	var countdown: float = level["countdown"] if _session != null else Difficulty.countdown_for(level["id"])
+	var flip_period: float = level["flip_period"] if _session != null else Difficulty.flip_period_for(level["id"])
+	if not controller.start(level["board"], level["moves_limit"], countdown, flip_period, int(level.get("colors", 0))):
 		_note.text = "This level is misconfigured."
 		return
 	board_view.bind(controller)
@@ -392,6 +408,8 @@ func _load_level() -> void:
 	_title.text = "%d  %s" % [Difficulty.local_id(level["id"]), level["name"]]
 	var tier_prefix := "DIFFICULT  " if Difficulty.of_level(level["id"]) == Difficulty.DIFFICULT else ""
 	_world_caption.text = "%sWORLD %d  %s" % [tier_prefix, world + 1, Palette.world_name(world).to_upper()]
+	if _session != null:
+		_world_caption.text = "%s TOURNAMENT  -  LEVEL %d OF %d" % [_session.kind.to_upper(), level["id"], _levels.size()]
 	_world_caption.add_theme_color_override("font_color", Palette.world_color(world).lightened(0.4))
 	_hide_overlay()
 	_refresh()
@@ -444,7 +462,7 @@ func _refresh_time() -> void:
 func _update_coach() -> void:
 	var step := {}
 	if not controller.is_over():
-		step = Tutorial.step_for(_levels[_index]["id"], controller.board, controller.moves_used, _progress.tips_enabled)
+		step = Tutorial.step_for(_levels[_index]["id"], controller.board, controller.moves_used, _progress.tips_enabled and _session == null)
 	_coach.visible = not step.is_empty()
 	if step.is_empty():
 		board_view.set_coach(-1, "", -1)
@@ -466,6 +484,9 @@ func _show_overlay(kind: String) -> void:
 
 
 func _on_completed(moves: int) -> void:
+	if _session != null:
+		_on_tournament_completed(moves)
+		return
 	var level: Dictionary = _levels[_index]
 	var result := _progress.record_result(
 		level["id"], level["board"].remaining_count(), level["moves_limit"], moves, controller.wasted_taps,
@@ -520,6 +541,86 @@ func _on_lost(wasted: int) -> void:
 	_sfx("lose")
 	Haptics.buzz(_progress, Haptics.LOSE_MS)
 	_refresh()
+
+
+## "ok" when the next tournament level may start, else why not: no answer from
+## the server yet, stale data, or this period is over.
+func _session_gate() -> String:
+	if not _session.is_current():
+		return "ended"
+	return _session.service.gate()
+
+
+func _on_tournament_completed(moves: int) -> void:
+	var level: Dictionary = _levels[_index]
+	var result := _session.record(_index + 1, level["board"].remaining_count(), level["moves_limit"], moves,
+		controller.wasted_taps, controller.elapsed)
+	var detail := "%d moves  -  %d wasted  -  %s" % [moves, controller.wasted_taps, format_seconds(controller.elapsed)]
+	var stars := 0
+	if result["ended"]:
+		detail += "\nThis round has ended. This score did not count."
+	else:
+		stars = result["stars"]
+		detail += "\n%d points" % result["points"]
+		if result["new_best"]:
+			detail += "  -  new best!"
+		else:
+			detail += "  (best %d)" % result["best_points"]
+		detail += "\nTournament total: %d" % result["total"]
+		tournament_cleared.emit(_session.kind)
+	_overlay_title.text = "Level cleared!"
+	_overlay_stars.visible = true
+	_overlay_stars.animate_to(stars, STAR_START_DELAY, STAR_STEP)
+	_overlay_detail.text = detail
+	_set_button(_overlay_primary, "Next", _after_ad(press_next), true)
+	_set_button(_overlay_extra, "Replay", _after_ad(restart))
+	_set_button(_overlay_secondary, "Menu", _after_ad(func() -> void: menu_requested.emit()))
+	_update_next_button()
+	_show_overlay("won")
+	_confetti.burst()
+	Haptics.buzz(_progress, Haptics.WIN_MS)
+	_play_win_sounds(stars, 0)
+	_refresh()
+
+
+## The Next button of a tournament win panel: locked behind "Reconnect to
+## continue" while the server cannot be reached, retried automatically.
+func _update_next_button() -> void:
+	var gate := _session_gate()
+	var has_next := _next_index() != -1
+	if gate == "ended":
+		_overlay_primary.text = "Round ended  -  Menu"
+		_set_button_handler(_overlay_primary, func() -> void: menu_requested.emit())
+		return
+	if not has_next:
+		_overlay_primary.text = "Menu"
+		_set_button_handler(_overlay_primary, func() -> void: menu_requested.emit())
+		return
+	if gate == TournamentService.GATE_OK:
+		_overlay_primary.text = "Next"
+		_overlay_primary.disabled = false
+		if _reconnect_timer != null:
+			_reconnect_timer.stop()
+		return
+	_overlay_primary.text = "Reconnect to continue"
+	_overlay_primary.disabled = true
+	if _reconnect_timer == null:
+		_reconnect_timer = Timer.new()
+		_reconnect_timer.wait_time = 5.0
+		_reconnect_timer.timeout.connect(func() -> void: _session.service.fetch())
+		add_child(_reconnect_timer)
+		_session.service.refreshed.connect(func(_ok: bool) -> void:
+			if _overlay_kind == "won":
+				_update_next_button())
+	_reconnect_timer.start()
+	_session.service.fetch()
+
+
+func _set_button_handler(button: Button, handler: Callable) -> void:
+	for connection in button.pressed.get_connections():
+		button.pressed.disconnect(connection["callable"])
+	button.disabled = false
+	button.pressed.connect(handler)
 
 
 ## Wraps an end-of-game panel button so leaving the panel first shows an

@@ -84,6 +84,12 @@ func _initialize() -> void:
 	_test_color_rules()
 	_test_new_packs()
 	_test_flip_and_color_ui()
+	_test_seeded_rng()
+	_test_tournament_levels()
+	_test_tournament_response()
+	_test_tournament_periods_and_gate()
+	_test_tournament_scoring_and_submits()
+	_test_tournament_hidden_on_ios()
 	print("Tests: %d passed, %d failed" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
 
@@ -1616,6 +1622,9 @@ class FakePlayGamesPlugin:
 	func showLeaderboard(id: String) -> void:
 		calls.append("show:" + id)
 
+	func showLeaderboardForTimeSpan(id: String, span: int) -> void:
+		calls.append("show:%s:%d" % [id, span])
+
 	func submitScore(id: String, score: int) -> void:
 		calls.append("submit:%s:%d" % [id, score])
 
@@ -2843,3 +2852,295 @@ func _test_flip_and_color_ui() -> void:
 	_check(flip_screen.note_text() == GameScreen.FLIP_HINT_NOTE, "a hint on a flipper says to wait for free space")
 	flip_screen.queue_free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_flipcolor_save.json"))
+
+
+# ---------------------------------------------------------------- tournaments
+
+const SEED_A := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const SEED_B := "ffffffffffffffff0000000000000000ffffffffffffffff0000000000000000"
+const FIXTURE_DIR := "res://tests/fixtures/"
+
+
+func _fixture(name: String) -> String:
+	return FileAccess.get_file_as_string(FIXTURE_DIR + name)
+
+
+func _hard_source() -> Array[Dictionary]:
+	var repo := PuzzleRepository.new()
+	_check(repo.load_dir("res://data/packs_hard", 0), "the tournament pack loads")
+	return repo.levels
+
+
+func _test_seeded_rng() -> void:
+	_check(SeededRng.state_from_seed(SEED_A) == 81985529216486895, "the state is the first 16 hex chars as a 64-bit int")
+	_check(SeededRng.state_from_seed("ff".repeat(32)) == -1, "an all-ones state wraps to -1 instead of clamping")
+	_check(SeededRng.state_from_seed("zz".repeat(32)) == 0, "non-hex input gives state 0")
+	_check(SeededRng.is_valid_seed(SEED_A) and not SeededRng.is_valid_seed(SEED_A.to_upper()) and not SeededRng.is_valid_seed("abc"), "seeds are 64 lowercase hex chars")
+	var rng := SeededRng.from_seed(SEED_A)
+	# Reference values computed with an independent SplitMix64 (Python).
+	_check([rng.next_int(), rng.next_int(), rng.next_int()] == [773805513715995982, 7690363989478402121, 1713720363599717983], "SplitMix64 matches the reference sequence")
+	var wrapped := SeededRng.from_seed("ff".repeat(32))
+	_check([wrapped.next_int(), wrapped.next_int()] == [8245168133484221968, 8417223528544944484], "the sequence also matches for a state above 2^63")
+	var a := range(50)
+	var b := range(50)
+	SeededRng.from_seed(SEED_A).shuffle(a)
+	SeededRng.from_seed(SEED_A).shuffle(b)
+	var sorted := a.duplicate()
+	sorted.sort()
+	_check(a == b and sorted == range(50) and a != range(50), "the shuffle is repeatable and a permutation")
+
+
+func _test_tournament_levels() -> void:
+	var source := _hard_source()
+	_check(source.size() == PACK_SIZE, "the tournament pack has 200 levels")
+	var one := TournamentLevels.build(source, SEED_A, Difficulty.DIFFICULT)
+	var two := TournamentLevels.build(source, SEED_A, Difficulty.DIFFICULT)
+	var other := TournamentLevels.build(source, SEED_B, Difficulty.DIFFICULT)
+	_check(one.size() == PACK_SIZE, "a period gets 200 levels")
+	_check(TournamentLevels.fingerprint(one).sha256_text() == TournamentLevels.fingerprint(two).sha256_text()
+		and TournamentLevels.fingerprint(one) == TournamentLevels.fingerprint(two), "the same seed builds byte-identical level sets")
+	_check(TournamentLevels.fingerprint(one) != TournamentLevels.fingerprint(other), "another seed builds another set")
+	_check(TournamentLevels.build(source, "nonsense", Difficulty.DIFFICULT).is_empty(), "a bad seed builds nothing")
+	var seen := {}
+	var mirrored := 0
+	var colored := 0
+	var timed_ok := true
+	for level in one:
+		seen[level["source_id"]] = true
+		var src: Dictionary = source[level["source_id"] - 1]
+		var board: BoardState = level["board"]
+		if board.has_turners():
+			_check(level["transform"] < 4, "turner level %d only gets rotations" % level["source_id"])
+		if level["transform"] >= 4:
+			mirrored += 1
+		if level["colors"] > 0:
+			colored += 1
+			var order: Array = level["color_order"]
+			var distinct := {}
+			for c in order:
+				distinct[c] = true
+			timed_ok = timed_ok and order.size() == level["colors"] and distinct.size() == order.size()
+		timed_ok = timed_ok and level["moves_limit"] == src["moves_limit"] and level["countdown"] == Difficulty.HARD_COUNTDOWN \
+			and board.remaining_count() == src["board"].remaining_count()
+	_check(seen.size() == PACK_SIZE, "every pack level appears exactly once")
+	_check(mirrored > 0 and colored > 0, "the set uses mirrors and colour orders")
+	_check(timed_ok, "moves, countdown and arrow count are kept; colour orders are permutations")
+	var ids_ok := true
+	for i in one.size():
+		ids_ok = ids_ok and one[i]["id"] == i + 1
+	_check(ids_ok, "tournament levels are numbered 1..200")
+	# A colour level plays the period's order on every attempt.
+	for level in one:
+		if level["colors"] > 0:
+			var c := GameController.new()
+			var fixed: Array[int] = []
+			fixed.assign(level["color_order"])
+			c.fixed_color_order = fixed
+			c.start(level["board"], level["moves_limit"], level["countdown"], level["flip_period"], level["colors"])
+			var first := c.color_sequence.duplicate()
+			c.restart()
+			_check(first == fixed.slice(0, level["colors"]) and c.color_sequence == first, "a seeded colour order is the same on every attempt")
+			break
+	# Solvability: a sample here (tools/check_tournament_levels.gd checks all).
+	for i in range(0, one.size(), 7):
+		var level: Dictionary = one[i]
+		var result := PuzzleSolver.solve_search(level["board"])
+		_check(result["status"] == PuzzleSolver.SOLVED and result["order"].size() <= level["moves_limit"],
+			"tournament level %d (source %d, t%d) is solvable within its moves" % [level["id"], level["source_id"], level["transform"]])
+
+
+func _test_tournament_response() -> void:
+	var ok := TournamentSchedule.parse(_fixture("tournaments_ok.json"))
+	_check(not ok.is_empty() and ok["tournaments"].size() == 3, "the fixture parses")
+	_check(ok["server_time"] == TournamentSchedule.parse_time("2026-12-10T08:15:00Z") and ok["server_time"] > 0, "server_time is parsed as UTC")
+	_check(ok["tournaments"]["daily"]["ends_at"] - ok["tournaments"]["daily"]["starts_at"] == 86400, "a daily period is 24 hours")
+	_check(ok["tournaments"]["daily"]["leaderboard_id"] == "" and ok["tournaments"]["monthly"]["leaderboard_id"] == "CgkI_monthly_dec", "daily has no server board, monthly has one")
+	_check(TournamentSchedule.parse(_fixture("tournaments_no_monthly_board.json"))["tournaments"]["monthly"]["leaderboard_id"] == "", "a missing monthly board id is empty")
+	_check(TournamentSchedule.parse_time("2026-12-10 08:15:00") == -1 and TournamentSchedule.parse_time(5) == -1 and TournamentSchedule.parse_time("2026-12-10T08:15:00+01:00") == -1, "only ISO 8601 UTC times are accepted")
+	var good: Dictionary = JSON.parse_string(_fixture("tournaments_ok.json"))
+	var bad_inputs: Array[String] = ["", "not json", "[]", "{}"]
+	for key in ["server_time", "tournaments"]:
+		var copy: Dictionary = good.duplicate(true)
+		copy.erase(key)
+		bad_inputs.append(JSON.stringify(copy))
+	for kind in TournamentSchedule.KINDS:
+		for field in ["period_id", "starts_at", "ends_at", "seed"]:
+			var copy: Dictionary = good.duplicate(true)
+			copy["tournaments"][kind].erase(field)
+			bad_inputs.append(JSON.stringify(copy))
+		var short_seed: Dictionary = good.duplicate(true)
+		short_seed["tournaments"][kind]["seed"] = "abc"
+		bad_inputs.append(JSON.stringify(short_seed))
+		var upper_seed: Dictionary = good.duplicate(true)
+		upper_seed["tournaments"][kind]["seed"] = SEED_A.to_upper()
+		bad_inputs.append(JSON.stringify(upper_seed))
+		var backwards: Dictionary = good.duplicate(true)
+		backwards["tournaments"][kind]["ends_at"] = backwards["tournaments"][kind]["starts_at"]
+		bad_inputs.append(JSON.stringify(backwards))
+	var missing_kind: Dictionary = good.duplicate(true)
+	missing_kind["tournaments"].erase("monthly")
+	bad_inputs.append(JSON.stringify(missing_kind))
+	var all_rejected := true
+	for text in bad_inputs:
+		all_rejected = all_rejected and TournamentSchedule.parse(text).is_empty()
+	_check(all_rejected, "malformed JSON and any missing or bad field is rejected (%d cases)" % bad_inputs.size())
+	var service := _tournament_service(0.0)
+	_check(not service.handle_response(true, 500, _fixture("tournaments_ok.json")) and not service.online, "a non-200 answer is no connection")
+	_check(not service.handle_response(false, 200, _fixture("tournaments_ok.json")), "a failed transfer is no connection")
+	_check(not service.handle_response(true, 200, "{oops") and service.gate() == TournamentService.GATE_OFFLINE, "bad JSON is no connection")
+	service.free()
+	_check(TournamentSchedule.format_left(5 * 3600 + 12 * 60) == "5h 12m" and TournamentSchedule.format_left(2 * 86400 + 4 * 3600) == "2d 4h" and TournamentSchedule.format_left(510) == "8m 30s", "time left reads short")
+
+
+## A service on a fake device clock (no network, no save file). `clock_value`
+## is the device time; the fixture's server time is 2026-12-10T08:15:00Z.
+var _fake_clock := 0.0
+
+
+func _tournament_service(device_time: float) -> TournamentService:
+	var service := TournamentService.new()
+	_fake_clock = device_time
+	service.clock = func() -> float: return _fake_clock
+	service.state = TournamentState.new("")
+	service.set_source(_hard_source())
+	return service
+
+
+func _test_tournament_periods_and_gate() -> void:
+	var server_now := float(TournamentSchedule.parse_time("2026-12-10T08:15:00Z"))
+	var service := _tournament_service(1000.0)  # the device clock is wrong on purpose
+	_check(service.gate() == TournamentService.GATE_OFFLINE, "before the first answer the gate says offline")
+	_check(service.handle_response(true, 200, _fixture("tournaments_ok.json")) and service.online, "the fixture is accepted")
+	_check(service.gate() == TournamentService.GATE_OK, "a fresh answer opens the gate")
+	_check(is_equal_approx(service.time_left("daily"), 86400.0 - 15 * 60), "time left follows server time, not the device clock")
+	_fake_clock = 1000.0 + 3600.0
+	_check(is_equal_approx(service.time_left("daily"), 86400.0 - 15 * 60 - 3600), "time left keeps counting with the offset")
+	# Re-fetch at least every 10 minutes.
+	_fake_clock = 1000.0 + 599.0
+	_check(service.gate() == TournamentService.GATE_OK, "the data is still fresh under 10 minutes")
+	_fake_clock = 1000.0 + 600.0
+	_check(service.gate() == TournamentService.GATE_RECONNECT, "after 10 minutes the next level needs a fresh answer")
+	_check(service.handle_response(true, 200, _fixture("tournaments_ok.json")) and service.gate() == TournamentService.GATE_OK, "a new answer reopens the gate")
+	# Offline gate: a failed re-fetch keeps the next level locked.
+	_check(not service.handle_response(false, 0, "") and service.gate() == TournamentService.GATE_RECONNECT, "the device goes offline: next level locked (Reconnect to continue)")
+	_check(service.handle_response(true, 200, _fixture("tournaments_ok.json")) and service.gate() == TournamentService.GATE_OK, "back online: unlocked again")
+	# Period rollover.
+	var state := service.state
+	var daily_id := service.period_id("daily")
+	_check(daily_id == "2026-12-10" and state.period_id("daily") == daily_id, "local progress follows the server period")
+	_check(state.record("daily", daily_id, 1, 250) and state.record("weekly", "2026-W50", 1, 100), "results are recorded in the running periods")
+	var daily_levels := service.levels("daily")
+	_check(daily_levels.size() == PACK_SIZE and TournamentLevels.fingerprint(daily_levels) == TournamentLevels.fingerprint(service.levels("daily")), "the period's levels are built once and stay the same")
+	# The period ends by server time: still the same period_id, but it is over.
+	var ends := float(TournamentSchedule.parse_time("2026-12-11T08:00:00Z"))
+	_fake_clock = 1600.0 + (ends - server_now) + 1.0  # the last answer came at device time 1600
+	_check(not service.period_active("daily", daily_id) and service.period_active("monthly", "2026-12"), "ended by server time: the daily period is over, monthly still runs")
+	_check(service.gate() == TournamentService.GATE_RECONNECT, "an ended period needs a fresh answer before the next level")
+	_check(service.handle_response(true, 200, _fixture("tournaments_next_day.json")), "the next day's answer is accepted")
+	_check(service.period_id("daily") == "2026-12-11" and state.total("daily") == 0 and state.period_id("daily") == "2026-12-11", "a new period id resets local progress for that tournament")
+	_check(state.total("weekly") == 100, "the other tournaments keep their progress")
+	_check(not state.record("daily", daily_id, 2, 300) and state.total("daily") == 0, "a result of the old period is not recorded")
+	_check(TournamentLevels.fingerprint(service.levels("daily")) != TournamentLevels.fingerprint(daily_levels), "the new period has its own levels")
+	service.free()
+
+
+func _test_tournament_scoring_and_submits() -> void:
+	var service := _tournament_service(5000.0)
+	service.handle_response(true, 200, _fixture("tournaments_ok.json"))
+	var state := service.state
+	# Levels open one at a time; the best result per level counts.
+	_check(state.is_unlocked("daily", 1) and not state.is_unlocked("daily", 2), "level 1 is open, level 2 is locked")
+	state.record("daily", "2026-12-10", 1, 200)
+	_check(state.is_unlocked("daily", 2) and not state.is_unlocked("daily", 3) and state.next_index("daily") == 2, "level n+1 opens after n is cleared")
+	_check(not state.record("daily", "2026-12-10", 1, 150) and state.best_points("daily", 1) == 200, "a worse retry does not lower the best")
+	state.record("daily", "2026-12-10", 1, 260)
+	state.record("daily", "2026-12-10", 2, 140)
+	_check(state.total("daily") == 400 and state.total("weekly") == 0 and state.total("monthly") == 0, "the period score is the sum of the best points; tournaments are separate")
+	var save := SaveService.new("user://test_t_save.json")
+	var session := TournamentSession.new(service, "weekly")
+	var result := session.record(1, 3, 6, 3, 0, 5.0)
+	_check(not result["ended"] and result["stars"] == 3 and result["points"] == Economy.level_points(3, 5.0, 3) and result["points"] >= 300, "a tournament clear scores like Normal mode")
+	_check(save.progress.coins == 0 and save.progress.cleared_count() == 0, "Normal mode progress is untouched")
+	_check(session.next_index(1) == 2 and session.next_index(2) == -1, "the session only opens the next level after a clear")
+	# Submitting to Play Games.
+	var config := "user://test_t_config.json"
+	_write_text(config, JSON.stringify({"leaderboards": {"score_easy": "e", "score_difficult": "d", "tournament_daily": "T_DAILY", "tournament_weekly": "T_WEEKLY"}}))
+	var plugin := FakePlayGamesPlugin.new()
+	var pg := PlayGames.new()
+	root.add_child(pg)
+	pg.start(save.progress, save, plugin, config)
+	pg.bind_tournaments(service)
+	_check(pg.tournaments_supported() and pg.tournament_board("daily") == "T_DAILY" and pg.tournament_board("monthly") == "CgkI_monthly_dec", "daily and weekly boards are ours, monthly comes from the server")
+	_check(not pg.sync_tournament("daily"), "nothing is sent while signed out")
+	plugin.userAuthenticated.emit(true)
+	plugin.calls.clear()
+	_check(pg.sync_tournament("daily") and plugin.calls == ["submit:T_DAILY:400"], "the period total is submitted")
+	_check(not pg.sync_tournament("daily"), "no second submit while one is waiting")
+	plugin.scoreSubmitted.emit(false, "T_DAILY")
+	_check(pg.sync_tournament("daily"), "a failed submit stays queued and is retried")
+	plugin.scoreSubmitted.emit(true, "T_DAILY")
+	_check(not pg.sync_tournament("daily") and state.score_to_submit("daily") == -1, "a confirmed total is not sent again")
+	state.record("daily", "2026-12-10", 3, 90)
+	_check(pg.sync_tournament("daily") and plugin.calls.back() == "submit:T_DAILY:490", "the new total (it only grows) is sent after the next clear")
+	# Dropping stale submits: the period ends while the result is in flight or queued.
+	_fake_clock = 5000.0 + 86400.0  # a day later by server time
+	plugin.scoreSubmitted.emit(false, "T_DAILY")
+	_check(not pg.sync_tournament("daily"), "an unsent result of an ended period is never submitted")
+	service.handle_response(true, 200, _fixture("tournaments_next_day.json"))
+	_check(state.score_to_submit("daily") == -1 and state.total("daily") == 0, "the new period starts clean: the old unsent result is dropped")
+	var calls_before := plugin.calls.size()
+	state.record("daily", "2026-12-11", 1, 100)
+	_check(pg.sync_tournament("daily") and plugin.calls.back() == "submit:T_DAILY:100", "the new period sends its own total")
+	# A confirmation that arrives after the period moved on changes nothing.
+	service.handle_response(true, 200, _fixture("tournaments_ok.json"))  # back to the old period id (as a fixture swap)
+	plugin.scoreSubmitted.emit(true, "T_DAILY")
+	_check(state.score_to_submit("daily") == -1 and state.total("daily") == 0 and plugin.calls.size() == calls_before + 1, "a late confirmation for another period is ignored")
+	# Monthly: no board id means Coming soon (nothing to send or show).
+	service.handle_response(true, 200, _fixture("tournaments_no_monthly_board.json"))
+	_check(pg.tournament_board("monthly") == "" and not pg.show_tournament_leaderboard("monthly"), "monthly without a board id cannot be shown or sent")
+	service.handle_response(true, 200, _fixture("tournaments_ok.json"))
+	plugin.calls.clear()
+	_check(pg.show_tournament_leaderboard("daily") and pg.show_tournament_leaderboard("weekly") and pg.show_tournament_leaderboard("monthly")
+		and plugin.calls == ["show:T_DAILY:0", "show:T_WEEKLY:1", "show:CgkI_monthly_dec:2"], "leaderboards open with DAILY, WEEKLY and ALL_TIME spans")
+	# State survives a restart; a corrupt file loads empty.
+	var path := "user://test_t_state.json"
+	var saved := TournamentState.new(path)
+	saved.sync_period("daily", "2026-12-10")
+	saved.record("daily", "2026-12-10", 1, 222)
+	var loaded := TournamentState.new(path)
+	loaded.load_file()
+	_check(loaded.period_id("daily") == "2026-12-10" and loaded.total("daily") == 222, "tournament progress is saved and loaded")
+	_write_text(path, "{corrupt")
+	var broken := TournamentState.new(path)
+	broken.load_file()
+	_check(broken.total("daily") == 0, "a corrupt tournament save falls back to empty")
+	pg.queue_free()
+	service.free()
+	for f in [path, config, "user://test_t_save.json"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+
+
+func _test_tournament_hidden_on_ios() -> void:
+	var save := SaveService.new("user://test_t_ios.json")
+	var none := PlayGames.new()
+	root.add_child(none)
+	none.start(save.progress, save, null, "user://no_such_config.json")
+	_check(not none.tournaments_supported(), "no Play Games plugin (desktop, tests): no Tournament mode")
+	var gc := _play_games_with(GameCenterBridge.new(FakeGameCenterKit.new()), save, ["a", "b"])
+	_check(not gc.tournaments_supported(), "on iOS (Game Center) Tournament mode is hidden")
+	var android := _play_games_with(FakePlayGamesPlugin.new(), save, ["a", "b"])
+	_check(android.tournaments_supported(), "with the Play Games plugin Tournament mode is available")
+	for pg in [none, gc, android]:
+		var select := LevelSelect.new()
+		select.tournament_enabled = pg.tournaments_supported()
+		root.add_child(select)
+		var repo := PuzzleRepository.new()
+		repo.load_text(FileAccess.get_file_as_string("res://data/packs/world_01.json"))
+		select.setup(repo, save.progress, 0)
+		var texts := _reachable_texts(select, [])
+		var shows := texts.any(func(t: String) -> bool: return t.to_lower().contains("tournament"))
+		_check(shows == pg.tournaments_supported(), "the home screen shows the word Tournament only where it is supported")
+		select.queue_free()
+	for pg in [none, gc, android]:
+		pg.queue_free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_play_games.json"))

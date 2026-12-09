@@ -2,6 +2,28 @@
 
 Reverse chronological. See `instructions.md` §8 for entry requirements.
 
+## 2026-12-10 — Tournament mode (Android), branch `multiplayer`
+
+Owner brief: Daily, Weekly and Monthly tournaments on Google Play Games leaderboards, internet required, same seeded levels for everyone in a period. Not merged to `main`, not released.
+
+### Added
+- `seeded_rng.gd` (SplitMix64, first 16 hex chars of the seed as the 64-bit state), `tournament_levels.gd` (seeded shuffle of the 200-level pack, transform per level, turner levels rotations only, seeded colour order, source moves/countdown/flip timing kept), `tournament_schedule.gd` (response parsing, server-time clock, 10-minute refresh rule), `tournament_state.gd` (own save `user://tournament.json`; resets when the period changes), `tournament_service.gd` (HTTP fetch, gate, level cache), `tournament_session.gd` (scoring with the normal `Economy` rules, never touching `Progress`), `tournament_screen.gd` (three cards).
+- Play Games: `tournament_daily`/`tournament_weekly` ids in `data/play_games.json` (empty until the owner creates them, `docs/release.md` §6b), leaderboard opened with DAILY / WEEKLY / ALL_TIME spans, totals sent after each clear, queued and retried every 30 s only while the same period runs.
+- Home: Normal / Tournament switch, shown only when the Play Games plugin is present (hidden on iOS, desktop, tests).
+- `GameController.fixed_color_order`: tournaments play the period's colour order on every attempt; Normal mode still draws randomly.
+- `data/tournaments.json` (`api_base`, pack, timeout, refresh), fixtures in `tests/fixtures/`, `tools/check_tournament_levels.gd` (all levels under all allowed transforms).
+
+### Server contract used (unchanged from the brief)
+`GET {api_base}/v1/tournaments` returns `server_time` and, per `daily`/`weekly`/`monthly`, `period_id`, `starts_at`, `ends_at` (ISO 8601 UTC, `...Z`), `seed` (64 lowercase hex) and `leaderboard_id` (null for daily/weekly; null monthly = "Coming soon"). A non-200, bad JSON or any missing field counts as no connection.
+
+### Decisions
+- Hints, undo and extra moves still cost Normal-mode coins in tournaments; no coins, stars or badges are earned there.
+- Ads follow the same `AdPolicy` rules, counting the tournament level index.
+
+### Checked
+- **Tests were written but not run on this machine (no Godot binary found).** Nothing is verified until `godot --headless --path . -s tests/run_tests.gd` and `tools/check_tournament_levels.gd` have been run.
+- Not done: any run on a device, real server, Play Console boards.
+
 ## 2026-11-23 — Levels 101–200 frozen; Android update prepared
 
 Owner: the Play Store version has 100 levels per mode; the 200-level version was deployed first on Apple and now goes to Play as an update.

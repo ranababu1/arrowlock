@@ -134,6 +134,20 @@ The real ids are set (2026-11-08). Only the Play AAB serves real ads; every APK 
 
 Your own phones: sideloaded APKs already use test ads. A copy installed from Play serves real ads, so also register your phones in AdMob → Settings → Test devices before installing from the internal track.
 
+## 6b. Tournament leaderboards (Owner, before Tournament mode can work)
+
+Tournament mode (Android only, branch `multiplayer`) keeps scores in Google Play Games leaderboards; there is no own database. Until the ids below are set, the cards say "Coming soon".
+
+1. Play Console > Play Games Services > Leaderboards > Create. Make two:
+   - **Daily tournament** and **Weekly tournament**.
+   - Settings for each: ordering "Larger is better", format **Integer**, **tamper protection on**, no score limits.
+2. Copy each id (`CgkI...`) into `data/play_games.json` as `tournament_daily` and `tournament_weekly`. Not secret.
+3. Publish the leaderboards with the game. The app reads daily with the DAILY time span and weekly with WEEKLY, so Play resets them itself (midnight Pacific Time; weekly between Saturday and Sunday).
+4. **Monthly routine.** Play has no monthly span, so each month needs its own board, shown with ALL_TIME. Before the 1st (Pacific Time): create "Monthly tournament <Mon YYYY>" (same settings), then give its id to the tournament server as the monthly `leaderboard_id`. The app needs no update. If the server sends none, the Monthly card says "Coming soon".
+5. The server address is `api_base` in `data/tournaments.json` (`GET {api_base}/v1/tournaments`). The server is its own project; the contract is in the changelog entry of the Tournament work.
+
+Seeds: the server sends a 64-char hex seed per period. The app takes the first 16 hex chars as a 64-bit integer and feeds a SplitMix64 generator (`scripts/core/seeded_rng.gd`) that shuffles the pack, picks each level's transform (turners: rotations only) and colour order.
+
 ## 7. After release: levels are frozen
 
 `data/levels.lock.json` fingerprints every shipped level. The tests fail if a released level changes, because saved stars belong to a layout. To add content later, append new levels after level 100 and re-run `tools/freeze_levels.gd`; never regenerate or edit existing ones.

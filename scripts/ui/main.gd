@@ -13,10 +13,13 @@ var _save := SaveService.new()
 var _host: MarginContainer
 var _current: Control
 var _last_index := -1
+## The tournament being played ("" in Normal mode).
+var _tournament_kind := ""
 var _audio := AudioManager.new()
 var _backdrop: Backdrop
 var _play_games := PlayGames.new()
 var _ads := Ads.new()
+var _tournaments := TournamentService.new()
 
 
 func _ready() -> void:
@@ -33,6 +36,11 @@ func _ready() -> void:
 	_play_games.start(_save.progress, _save)
 	add_child(_ads)
 	_ads.start()
+	# Tournament mode exists only where Play Games does (Android).
+	if _play_games.tournaments_supported():
+		add_child(_tournaments)
+		_tournaments.start()
+		_play_games.bind_tournaments(_tournaments)
 	# Every button, present and future, gets the click sound.
 	get_tree().node_added.connect(_on_node_added)
 	_host = MarginContainer.new()
@@ -88,7 +96,11 @@ func _on_node_added(node: Node) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST or what == NOTIFICATION_WM_CLOSE_REQUEST:
-		if _current is GameScreen or _current is SettingsScreen or _current is ProfileScreen:
+		if _current is GameScreen and _tournament_kind != "":
+			_show_tournament()
+		elif _current is TournamentScreen:
+			_show_select()
+		elif _current is GameScreen or _current is SettingsScreen or _current is ProfileScreen:
 			_show_select()
 		else:
 			get_tree().quit()
@@ -116,8 +128,11 @@ func _select_tier(tier: int) -> void:
 
 
 func _show_select() -> void:
+	_tournament_kind = ""
 	var select := LevelSelect.new()
+	select.tournament_enabled = _play_games.tournaments_supported()
 	_swap(select)
+	select.tournament_requested.connect(_show_tournament)
 	select.setup(_repo, _save.progress, _last_index if _last_index >= 0 else _first_uncleared_index())
 	select.level_chosen.connect(_start_level)
 	select.settings_requested.connect(_show_settings)
@@ -159,3 +174,35 @@ func _start_level(index: int) -> void:
 	screen.setup(_repo.levels, index, _save.progress, _save, _audio, _ads)
 	screen.menu_requested.connect(_show_select)
 	screen.next_requested.connect(_start_level)
+
+
+func _show_tournament() -> void:
+	_tournament_kind = ""
+	var screen := TournamentScreen.new()
+	_swap(screen)
+	screen.setup(_tournaments, _play_games)
+	screen.back_requested.connect(_show_select)
+	screen.play_requested.connect(func(kind: String) -> void:
+		_start_tournament_level(kind, _tournaments.state.next_index(kind) - 1))
+	# Back on the tournament screen: send any total Play Games does not have.
+	_play_games.sync_all_tournaments()
+
+
+## `index` is 0-based into the tournament's level list. The period is checked
+## before every level: with no fresh answer from the server the level does not
+## start and the tournament screen asks for a connection.
+func _start_tournament_level(kind: String, index: int) -> void:
+	if _tournaments.gate() != TournamentService.GATE_OK:
+		_show_tournament()
+		return
+	var session := TournamentSession.new(_tournaments, kind)
+	if session.levels.is_empty():
+		_show_tournament()
+		return
+	_tournament_kind = kind
+	var screen := GameScreen.new()
+	_swap(screen)
+	screen.setup(session.levels, clampi(index, 0, session.levels.size() - 1), _save.progress, _save, _audio, _ads, session)
+	screen.menu_requested.connect(_show_tournament)
+	screen.next_requested.connect(func(next: int) -> void: _start_tournament_level(kind, next))
+	screen.tournament_cleared.connect(func(cleared: String) -> void: _play_games.sync_tournament(cleared))

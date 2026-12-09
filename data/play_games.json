@@ -1,7 +1,9 @@
 {
-	"_comment": "Leaderboard ids from Play Console > Play Games Services > Leaderboards. Empty = online leaderboard switched off. Not secret.",
+	"_comment": "Leaderboard ids from Play Console > Play Games Services > Leaderboards. Empty = online leaderboard switched off (tournament_daily/tournament_weekly: Tournament cards say Coming soon until set; the monthly board id comes from the tournament server). Not secret.",
 	"leaderboards": {
 		"score_easy": "CgkI49CE1KgPEAIQAA",
-		"score_difficult": "CgkI49CE1KgPEAIQAQ"
+		"score_difficult": "CgkI49CE1KgPEAIQAQ",
+		"tournament_daily": "",
+		"tournament_weekly": ""
 	}
 }

@@ -1,0 +1,8 @@
+{
+	"_comment": "Tournament mode (Android only). api_base is the tournament server (GET {api_base}/v1/tournaments). pack_dir/tier pick the 200-level pack every tournament uses. Not secret.",
+	"api_base": "https://arrowlock.imrn.dev",
+	"pack_dir": "res://data/packs_hard",
+	"tier": "difficult",
+	"timeout_seconds": 8,
+	"refresh_seconds": 600
+}
