@@ -2,6 +2,18 @@
 
 Reverse chronological. See `instructions.md` §8 for entry requirements.
 
+## 2026-12-10 — Tournament mode merged to `main`; version 1.1.0 (build 39)
+
+Owner request: merge `multiplayer` into `main`, bump the version, no build and no release.
+
+### Changed
+- `multiplayer` merged into `main` (tournament mode, winners' hour, live daily/weekly board ids).
+- Version name 1.0.0 to **1.1.0** (`project.godot`). Android version code 38 to **39** (`export_presets.cfg`, gitignored, so it is not in the commit; set it again on a new machine, `docs/release.md` §2).
+- Period boundaries stay as the server sends them (`07:00Z`): Google's leaderboards reset at midnight UTC-7 all year (owner, 2026-12-10), so the app has no Pacific-time logic.
+
+### Not done
+- No 1.1.0 build, no upload, no store release. iOS build number untouched (Tournament mode is hidden on iOS).
+
 ## 2026-12-10 — Winners' hour, and the live Play Games boards
 
 Owner request: the server now sends `closes_at` (ends_at minus 1 hour) and `phase` ("open" or "results") per tournament. The Winners' hour section of the owner's brief was not attached; this follows the owner's message.
