@@ -2,9 +2,9 @@
 
 Reverse chronological. See `instructions.md` §8 for entry requirements.
 
-## 2026-12-11 — Scoring: wrong-move penalties and a longer par time (1.1.0, Android build 41)
+## 2026-12-11 — Scoring: wrong-move penalties and a longer par time (1.1.1, Android build 41)
 
-Owner request. Version name stays 1.1.0; Android version code is now **41** (Play already has 40 in review; set locally in `export_presets.cfg`, not touched here). Nothing was built or published.
+Owner request. Version name 1.1.0 to **1.1.1** (`project.godot`); Android version code is **41** (Play already has 1.1.0 build 40 in review; set locally in `export_presets.cfg`, not touched here). Nothing was built or published.
 
 ### Changed
 - `Economy.PAR_SECONDS_PER_ARROW` 1.5 to **3.0**. The curve is the same (`200 * par / (par + seconds)`, max 200): at par 100, at twice par 67, at half par 133.
