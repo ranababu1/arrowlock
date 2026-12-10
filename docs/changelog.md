@@ -2,7 +2,11 @@
 
 Reverse chronological. See `instructions.md` §8 for entry requirements.
 
-## 2026-12-10 — Tournament mode merged to `main`; version 1.1.0 (build 39)
+## 2026-12-10 — Android build number corrected to 40
+
+Play Console already has version code 39 (the 1.0.0 in production), so 1.1.0 is built as **code 40**. Only the local export setting (`export_presets.cfg`, gitignored) changes, so no code or version name changes. Entries below that say build 39 are superseded by this one. Nothing was built or published from this repo.
+
+## 2026-12-10 — Tournament mode merged to `main`; version 1.1.0 (build 39, now 40)
 
 Owner request: merge `multiplayer` into `main`, bump the version, no build and no release.
 
