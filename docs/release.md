@@ -136,7 +136,7 @@ Your own phones: sideloaded APKs already use test ads. A copy installed from Pla
 
 ## 6b. Tournament leaderboards (Owner, before Tournament mode can work)
 
-Tournament mode (Android only, branch `multiplayer`) keeps scores in Google Play Games leaderboards; there is no own database. Until the ids below are set, the cards say "Coming soon".
+Tournament mode (Android only, branch `multiplayer`) keeps scores in Google Play Games leaderboards; there is no own database. Until the ids below are set, the cards say "Coming soon". (Set on 2026-12-10: daily `...QBA`, weekly `...QBQ`; the monthly board for Dec 2026 is `...QBg`, served by the tournament server.) The last hour of every period is the winners' hour: no rounds or submits, the card shows the top 3 and your rank.
 
 1. Play Console > Play Games Services > Leaderboards > Create. Make two:
    - **Daily tournament** and **Weekly tournament**.

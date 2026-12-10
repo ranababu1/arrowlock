@@ -7,9 +7,14 @@ extends RefCounted
 
 const KINDS: Array[String] = ["daily", "weekly", "monthly"]
 const KIND_TITLES: Dictionary = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly"}
+const PHASE_OPEN := "open"
+const PHASE_RESULTS := "results"
+const PHASE_ENDED := "ended"  ## past ends_at: waiting for the next period
 
-## Parsed periods: kind -> {"period_id", "starts_at", "ends_at" (unix seconds),
-## "seed", "leaderboard_id" ("" when null)}.
+## Parsed periods: kind -> {"period_id", "starts_at", "closes_at", "ends_at"
+## (unix seconds), "phase" ("open" or "results" as the server said at fetch),
+## "seed", "leaderboard_id" ("" when null)}. The last hour of a period
+## (closes_at to ends_at) is the winners' hour: no new rounds, no submits.
 var periods: Dictionary = {}
 ## Server time minus device time (seconds) at the moment of the fetch.
 var offset := 0.0
@@ -37,12 +42,16 @@ static func parse(text: String) -> Dictionary:
 		var seed_hex: Variant = entry.get("seed")
 		var starts := parse_time(entry.get("starts_at"))
 		var ends := parse_time(entry.get("ends_at"))
+		var closes := parse_time(entry.get("closes_at"))
+		var phase: Variant = entry.get("phase")
 		var board: Variant = entry.get("leaderboard_id")
 		if typeof(period_id) != TYPE_STRING or period_id == "" or typeof(seed_hex) != TYPE_STRING \
 				or not SeededRng.is_valid_seed(seed_hex) or starts < 0 or ends <= starts \
+				or closes <= starts or closes > ends or typeof(phase) != TYPE_STRING \
+				or not (phase == PHASE_OPEN or phase == PHASE_RESULTS) \
 				or not (board == null or typeof(board) == TYPE_STRING):
 			return {}
-		out[kind] = {"period_id": period_id, "starts_at": starts, "ends_at": ends,
+		out[kind] = {"period_id": period_id, "starts_at": starts, "closes_at": closes, "ends_at": ends, "phase": phase,
 			"seed": seed_hex, "leaderboard_id": "" if board == null else str(board).strip_edges()}
 	return {"server_time": server_time, "tournaments": out}
 
@@ -86,6 +95,25 @@ func time_left(kind: String, device_now: float) -> float:
 	if not periods.has(kind):
 		return 0.0
 	return maxf(0.0, float(periods[kind]["ends_at"]) - now(device_now))
+
+
+## "open", "results" (winners' hour) or "ended", by server time. The server's
+## own phase at the last fetch also counts, so a "results" answer is never
+## played on by a slightly slow clock.
+func phase(kind: String, device_now: float) -> String:
+	if not periods.has(kind):
+		return PHASE_ENDED
+	var n := now(device_now)
+	if n >= float(periods[kind]["ends_at"]):
+		return PHASE_ENDED
+	if n >= float(periods[kind]["closes_at"]) or periods[kind]["phase"] == PHASE_RESULTS:
+		return PHASE_RESULTS
+	return PHASE_OPEN
+
+
+## True while new rounds and submits are allowed for `kind`.
+func is_open(kind: String, device_now: float) -> bool:
+	return phase(kind, device_now) == PHASE_OPEN
 
 
 ## True while the period known for `kind` is still running by server time.

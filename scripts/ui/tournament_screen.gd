@@ -22,6 +22,12 @@ var cards: Dictionary = {}
 var _service: TournamentService
 var _play_games: PlayGames
 var _retry := 0.0
+var _tick := 0.0
+## kind -> seconds since results were last requested.
+var _results_age: Dictionary = {}
+
+const RESULTS_REFRESH_SECONDS := 60.0
+const WINNERS_HOUR := "Winners' hour"
 
 
 func setup(service: TournamentService, play_games: PlayGames) -> void:
@@ -29,7 +35,10 @@ func setup(service: TournamentService, play_games: PlayGames) -> void:
 	_play_games = play_games
 	_build()
 	service.refreshed.connect(func(_ok: bool) -> void: _refresh())
-	play_games.auth_changed.connect(func(_s: bool) -> void: _refresh())
+	play_games.auth_changed.connect(func(_s: bool) -> void:
+		_results_age.clear()
+		_refresh())
+	play_games.tournament_results_changed.connect(func(_k: String) -> void: _refresh())
 	_refresh()
 	service.fetch()
 
@@ -39,6 +48,11 @@ func _process(delta: float) -> void:
 		return
 	# Time left follows server time; retry while there is no connection.
 	_refresh_times()
+	# Phases flip by server time, so look again once a second.
+	_tick += delta
+	if _tick >= 1.0:
+		_tick = 0.0
+		_refresh()
 	if _service.gate() != TournamentService.GATE_OK:
 		_retry += delta
 		if _retry >= RETRY_SECONDS:
@@ -116,6 +130,11 @@ func _card(kind: String) -> Control:
 	var score := Label.new()
 	score.theme_type_variation = "Muted"
 	box.add_child(score)
+	var winners := Label.new()
+	winners.theme_type_variation = "Muted"
+	winners.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	winners.visible = false
+	box.add_child(winners)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	box.add_child(row)
@@ -127,7 +146,7 @@ func _card(kind: String) -> Control:
 	board.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board.pressed.connect(func() -> void: _play_games.show_tournament_leaderboard(kind))
 	row.add_child(board)
-	cards[kind] = {"card": card, "name": name_label, "time": time, "score": score, "play": play, "board": board}
+	cards[kind] = {"card": card, "name": name_label, "time": time, "score": score, "winners": winners, "play": play, "board": board}
 	return card
 
 
@@ -152,8 +171,14 @@ func _refresh() -> void:
 		var board := _play_games.tournament_board(kind)
 		var coming := loaded and board == ""
 		var playable := loaded and online and not coming and _play_games.signed_in
+		var results := loaded and _service.phase(kind) == TournamentSchedule.PHASE_RESULTS
+		c["score"].visible = not results
+		c["winners"].visible = results
 		c["score"].text = COMING_SOON if coming else "Your score: %d" % (_service.state.total(kind) if loaded else 0)
-		c["play"].disabled = not playable
+		if results:
+			c["winners"].text = _winners_text(kind, coming)
+			_request_results(kind)
+		c["play"].disabled = not playable or results
 		c["board"].disabled = coming or not _play_games.signed_in
 	_refresh_times()
 
@@ -161,4 +186,37 @@ func _refresh() -> void:
 func _refresh_times() -> void:
 	for kind in TournamentSchedule.KINDS:
 		var t: Label = cards[kind]["time"]
-		t.text = "" if not _service.schedule.is_loaded() else TournamentSchedule.format_left(_service.time_left(kind)) + " left"
+		if not _service.schedule.is_loaded():
+			t.text = ""
+		elif _service.phase(kind) == TournamentSchedule.PHASE_RESULTS:
+			t.text = "%s  -  next round in %s" % [WINNERS_HOUR, TournamentSchedule.format_left(_service.time_left(kind))]
+		else:
+			t.text = TournamentSchedule.format_left(_service.time_left(kind)) + " left"
+
+
+## Top 3 and the player's own rank for the winners' hour, from Play Games.
+func _winners_text(kind: String, coming: bool) -> String:
+	if coming:
+		return COMING_SOON
+	if not _play_games.signed_in:
+		return "Sign in to see the winners."
+	var r := _play_games.tournament_results(kind)
+	if not r["loaded"]:
+		return "Loading the winners..."
+	var lines: Array[String] = []
+	var medals := ["1st", "2nd", "3rd"]
+	for i in r["top"].size():
+		var e: Dictionary = r["top"][i]
+		lines.append("%s  %s  -  %d" % [medals[i], e["name"], e["score"]])
+	if lines.is_empty():
+		lines.append("No scores this round.")
+	lines.append("You: rank %d  -  %d" % [r["mine"]["rank"], r["mine"]["score"]] if not r["mine"].is_empty() else "You: no score this round")
+	return "\n".join(lines)
+
+
+## Asks Play Games for the winners now, then at most once a minute.
+func _request_results(kind: String) -> void:
+	var age: float = _results_age.get(kind, RESULTS_REFRESH_SECONDS)
+	_results_age[kind] = age + 1.0 if age < RESULTS_REFRESH_SECONDS else 0.0
+	if age >= RESULTS_REFRESH_SECONDS:
+		_play_games.load_tournament_results(kind)

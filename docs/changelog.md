@@ -2,6 +2,20 @@
 
 Reverse chronological. See `instructions.md` §8 for entry requirements.
 
+## 2026-12-10 — Winners' hour, and the live Play Games boards
+
+Owner request: the server now sends `closes_at` (ends_at minus 1 hour) and `phase` ("open" or "results") per tournament. The Winners' hour section of the owner's brief was not attached; this follows the owner's message.
+
+### Added
+- **Contract change (requested by the owner):** `closes_at` (ISO 8601 UTC, after `starts_at`, not after `ends_at`) and `phase` (`open` or `results`) are now required fields; a missing or invalid one counts as no connection.
+- From `closes_at` to `ends_at`, by server time only (never the device clock), or whenever the server says `results`: no new rounds, no recorded clears, no submits for that tournament. A round finished then says "Winners' hour has started. This score did not count." The other tournaments keep playing.
+- The card in winners' hour shows the top 3 (Play Games `loadTopScores`, DAILY / WEEKLY / ALL_TIME span like the leaderboard screen), the player's own rank (`loadPlayerScore`) and "next round in" a countdown to `ends_at`. Results reload at most once a minute.
+- `data/play_games.json`: `tournament_daily` `CgkI49CE1KgPEAIQBA`, `tournament_weekly` `CgkI49CE1KgPEAIQBQ` (all three boards published in Play Console; monthly `CgkI49CE1KgPEAIQBg` comes from the server).
+
+### Checked (Windows, Godot 4.7.2)
+- 970 tests pass, 0 failed; 2720 level/transform pairs solvable.
+- Not done: the winners' hour on a device (the live server is only "open" outside its last hour), Play Games sign-in and real leaderboard reads, which need a key registered in Play Console.
+
 ## 2026-12-10 — Tournament mode (Android), branch `multiplayer`
 
 Owner brief: Daily, Weekly and Monthly tournaments on Google Play Games leaderboards, internet required, same seeded levels for everyone in a period. Not merged to `main`, not released.

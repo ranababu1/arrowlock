@@ -89,6 +89,7 @@ func _initialize() -> void:
 	_test_tournament_response()
 	_test_tournament_periods_and_gate()
 	_test_tournament_scoring_and_submits()
+	_test_winners_hour()
 	_test_tournament_hidden_on_ios()
 	print("Tests: %d passed, %d failed" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
@@ -1622,6 +1623,15 @@ class FakePlayGamesPlugin:
 	func showLeaderboard(id: String) -> void:
 		calls.append("show:" + id)
 
+	signal topScoresLoaded(leaderboard_id: String, json: String)
+	signal scoreLoaded(leaderboard_id: String, json: String)
+
+	func loadTopScores(id: String, span: int, collection: int, max_results: int, force: bool) -> void:
+		calls.append("top:%s:%d:%d" % [id, span, max_results])
+
+	func loadPlayerScore(id: String, span: int, collection: int) -> void:
+		calls.append("player:%s:%d" % [id, span])
+
 	func showLeaderboardForTimeSpan(id: String, span: int) -> void:
 		calls.append("show:%s:%d" % [id, span])
 
@@ -2964,7 +2974,7 @@ func _test_tournament_response() -> void:
 		copy.erase(key)
 		bad_inputs.append(JSON.stringify(copy))
 	for kind in TournamentSchedule.KINDS:
-		for field in ["period_id", "starts_at", "ends_at", "seed"]:
+		for field in ["period_id", "starts_at", "ends_at", "closes_at", "phase", "seed"]:
 			var copy: Dictionary = good.duplicate(true)
 			copy["tournaments"][kind].erase(field)
 			bad_inputs.append(JSON.stringify(copy))
@@ -2977,6 +2987,12 @@ func _test_tournament_response() -> void:
 		var backwards: Dictionary = good.duplicate(true)
 		backwards["tournaments"][kind]["ends_at"] = backwards["tournaments"][kind]["starts_at"]
 		bad_inputs.append(JSON.stringify(backwards))
+		var late_close: Dictionary = good.duplicate(true)
+		late_close["tournaments"][kind]["closes_at"] = "2099-01-01T00:00:00Z"
+		bad_inputs.append(JSON.stringify(late_close))
+		var odd_phase: Dictionary = good.duplicate(true)
+		odd_phase["tournaments"][kind]["phase"] = "finals"
+		bad_inputs.append(JSON.stringify(odd_phase))
 	var missing_kind: Dictionary = good.duplicate(true)
 	missing_kind["tournaments"].erase("monthly")
 	bad_inputs.append(JSON.stringify(missing_kind))
@@ -3118,6 +3134,78 @@ func _test_tournament_scoring_and_submits() -> void:
 	pg.queue_free()
 	service.free()
 	for f in [path, config, "user://test_t_save.json"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+
+
+func _test_winners_hour() -> void:
+	var service := _tournament_service(2000.0)
+	service.handle_response(true, 200, _fixture("tournaments_ok.json"))
+	var daily: Dictionary = service.schedule.periods["daily"]
+	_check(daily["ends_at"] - daily["closes_at"] == 3600 and service.phase("daily") == "open", "the fixture is open and closes one hour before the end")
+	var period := service.period_id("daily")
+	var close_in := float(daily["closes_at"]) - service.schedule.now(_fake_clock)
+	# Device clock is wrong on purpose: only server time decides.
+	_fake_clock += close_in - 1.0
+	_check(service.accepting("daily", period) and service.phase("daily") == "open", "one second before closes_at the tournament still accepts rounds")
+	_fake_clock += 1.0
+	_check(service.phase("daily") == "results" and not service.accepting("daily", period) and service.period_active("daily", period), "from closes_at: winners' hour, the period still runs but accepts nothing")
+	_check(service.accepting("weekly", "2026-W50") and service.accepting("monthly", "2026-12"), "the other tournaments keep playing")
+	var session := TournamentSession.new(service, "daily")
+	var result := session.record(1, 3, 6, 3, 0, 5.0)
+	_check(result["ended"] and result["closed"] and service.state.total("daily") == 0, "a round finished in the winners' hour is not recorded")
+	_fake_clock += float(daily["ends_at"]) - service.schedule.now(_fake_clock) + 1.0
+	_check(service.phase("daily") == "ended" and not service.period_active("daily", period), "after ends_at the period is over")
+	# The server's own phase is honoured at once.
+	var results_now := _tournament_service(0.0)
+	results_now.handle_response(true, 200, _fixture("tournaments_results_hour.json"))
+	_check(results_now.phase("daily") == "results" and results_now.phase("weekly") == "open", "an answer with phase results is winners' hour")
+	# Submits stop in the winners' hour.
+	var save := SaveService.new("user://test_w_save.json")
+	var config := "user://test_w_config.json"
+	_write_text(config, JSON.stringify({"leaderboards": {"tournament_daily": "T_DAILY", "tournament_weekly": "T_WEEKLY"}}))
+	var plugin := FakePlayGamesPlugin.new()
+	var pg := PlayGames.new()
+	root.add_child(pg)
+	pg.start(save.progress, save, plugin, config)
+	pg.bind_tournaments(results_now)
+	plugin.userAuthenticated.emit(true)
+	results_now.state.record("daily", results_now.period_id("daily"), 1, 300)
+	results_now.state.record("weekly", results_now.period_id("weekly"), 1, 200)
+	plugin.calls.clear()
+	_check(not pg.sync_tournament("daily") and not plugin.calls.has("submit:T_DAILY:300"), "no submit during the winners' hour")
+	_check(pg.sync_tournament("weekly") and plugin.calls.has("submit:T_WEEKLY:200"), "another tournament still submits")
+	# Winners come from Play Games with the same spans as the leaderboard screen.
+	_check(pg.load_tournament_results("daily") and pg.load_tournament_results("weekly") and pg.load_tournament_results("monthly"), "winners can be asked for once signed in")
+	_check(plugin.calls.has("top:T_DAILY:0:3") and plugin.calls.has("player:T_DAILY:0") and plugin.calls.has("top:T_WEEKLY:1:3")
+		and plugin.calls.has("top:CgkI_monthly_dec:2:3"), "DAILY, WEEKLY and ALL_TIME spans, top 3")
+	var seen: Array[String] = []
+	pg.tournament_results_changed.connect(func(k: String) -> void: seen.append(k))
+	plugin.topScoresLoaded.emit("T_DAILY", JSON.stringify({"scores": [
+		{"rank": 1, "rawScore": 900, "scoreHolderDisplayName": "Ann"}, {"rank": 2, "rawScore": 800, "scoreHolderDisplayName": "Bo"},
+		{"rank": 3, "rawScore": 700, "scoreHolderDisplayName": "Cy"}, {"rank": 4, "rawScore": 600, "scoreHolderDisplayName": "Di"}]}))
+	plugin.scoreLoaded.emit("T_DAILY", JSON.stringify({"rank": 7, "rawScore": 300}))
+	var r := pg.tournament_results("daily")
+	_check(r["loaded"] and r["top"].size() == 3 and r["top"][0]["name"] == "Ann" and r["top"][2]["score"] == 700 and r["mine"]["rank"] == 7 and seen.size() == 2, "top 3 and the player's own rank are kept")
+	plugin.scoreLoaded.emit("T_DAILY", JSON.stringify({"rank": 0}))
+	_check(pg.tournament_results("daily")["mine"].is_empty(), "a player without a score has no rank")
+	plugin.topScoresLoaded.emit("T_OTHER", "{}")
+	_check(seen.size() == 3, "results for a board we did not ask about are ignored")
+	# The card in winners' hour shows the winners and the countdown.
+	var screen := TournamentScreen.new()
+	root.add_child(screen)
+	screen.setup(results_now, pg)
+	var card: Dictionary = screen.cards["daily"]
+	_check(card["winners"].visible and not card["score"].visible and card["play"].disabled, "the card shows winners and blocks Play")
+	_check(card["winners"].text.contains("1st  Ann") and card["winners"].text.contains("3rd  Cy") and card["winners"].text.contains("You: no score this round"), "the card lists the top 3 and the player's own line")
+	plugin.scoreLoaded.emit("T_DAILY", JSON.stringify({"rank": 7, "rawScore": 300}))
+	_check(card["winners"].text.contains("You: rank 7  -  300"), "the player's rank appears once Play Games answers")
+	_check(card["time"].text.contains("Winners' hour") and card["time"].text.contains("next round in"), "the card counts down to the next start")
+	_check(not screen.cards["weekly"]["winners"].visible, "a tournament still open shows its normal card")
+	screen.queue_free()
+	pg.queue_free()
+	service.free()
+	results_now.free()
+	for f in [config, "user://test_w_save.json"]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 
 

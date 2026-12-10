@@ -100,6 +100,17 @@ func period_active(kind: String, period_id: String) -> bool:
 		and schedule.is_running(kind, float(clock.call()))
 
 
+## True while `period_id` is the running period of `kind` AND it is not in its
+## winners' hour. Rounds are recorded and totals submitted only while this holds.
+func accepting(kind: String, period_id_now: String) -> bool:
+	return period_active(kind, period_id_now) and schedule.is_open(kind, float(clock.call()))
+
+
+## "open", "results" or "ended" for `kind` by server time.
+func phase(kind: String) -> String:
+	return schedule.phase(kind, float(clock.call()))
+
+
 func period_id(kind: String) -> String:
 	return schedule.periods[kind]["period_id"] if schedule.periods.has(kind) else ""
 

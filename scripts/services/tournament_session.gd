@@ -20,17 +20,19 @@ func _init(p_service: TournamentService, p_kind: String) -> void:
 	levels = service.levels(kind)
 
 
-## True while this session's period is still the running one.
+## True while this session's period is running and open (not the winners' hour).
 func is_current() -> bool:
-	return service.period_active(kind, period_id)
+	return service.accepting(kind, period_id)
 
 
 ## Records a clear of level `index` (1-based) and returns
 ## {"ended": bool, "stars", "points", "best_points", "new_best", "total"}.
-## "ended" is true when the period is over: nothing is recorded (or sent).
+## "ended" is true when the period is over or in its winners' hour ("closed"
+## is true then): nothing is recorded (or sent).
 func record(index: int, arrow_count: int, moves_limit: int, moves_used: int, wasted_taps: int, seconds: float) -> Dictionary:
 	if not is_current():
-		return {"ended": true}
+		# "closed": the period still runs but its winners' hour has begun.
+		return {"ended": true, "closed": service.period_active(kind, period_id)}
 	if arrow_count < 1 or moves_limit < arrow_count or moves_used < arrow_count \
 			or wasted_taps < 0 or wasted_taps > moves_used:
 		push_error("tournament record: inconsistent result for level %d" % index)

@@ -558,7 +558,10 @@ func _on_tournament_completed(moves: int) -> void:
 	var detail := "%d moves  -  %d wasted  -  %s" % [moves, controller.wasted_taps, format_seconds(controller.elapsed)]
 	var stars := 0
 	if result["ended"]:
-		detail += "\nThis round has ended. This score did not count."
+		if result.get("closed", false):
+			detail += "\nWinners' hour has started. This score did not count."
+		else:
+			detail += "\nThis round has ended. This score did not count."
 	else:
 		stars = result["stars"]
 		detail += "\n%d points" % result["points"]
@@ -589,7 +592,7 @@ func _update_next_button() -> void:
 	var gate := _session_gate()
 	var has_next := _next_index() != -1
 	if gate == "ended":
-		_overlay_primary.text = "Round ended  -  Menu"
+		_overlay_primary.text = "Round closed  -  Menu"
 		_set_button_handler(_overlay_primary, func() -> void: menu_requested.emit())
 		return
 	if not has_next:

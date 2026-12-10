@@ -196,7 +196,7 @@ func _start_tournament_level(kind: String, index: int) -> void:
 		_show_tournament()
 		return
 	var session := TournamentSession.new(_tournaments, kind)
-	if session.levels.is_empty():
+	if session.levels.is_empty() or not session.is_current():
 		_show_tournament()
 		return
 	_tournament_kind = kind
