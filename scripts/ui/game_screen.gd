@@ -490,7 +490,7 @@ func _on_completed(moves: int) -> void:
 	var level: Dictionary = _levels[_index]
 	var result := _progress.record_result(
 		level["id"], level["board"].remaining_count(), level["moves_limit"], moves, controller.wasted_taps,
-		controller.elapsed)
+		controller.elapsed, controller.wrong_moves)
 	var detail := "%d moves  -  %d wasted  -  %s" % [moves, controller.wasted_taps, format_seconds(controller.elapsed)]
 	var stars := 0
 	var coins_earned := 0
@@ -498,6 +498,7 @@ func _on_completed(moves: int) -> void:
 		stars = result["stars"]
 		coins_earned = result["coins_earned"]
 		detail += "\n%d points" % result["points"]
+		detail += _score_note(level["board"].remaining_count())
 		if result["new_best"] and not result["first_clear"]:
 			detail += "  -  new best!"
 		elif not result["new_best"]:
@@ -551,10 +552,17 @@ func _session_gate() -> String:
 	return _session.service.gate()
 
 
+## The score breakdown line of the win panel ("" when there is none).
+func _score_note(arrow_count: int) -> String:
+	var note := Economy.score_note(controller.wrong_moves,
+		Economy.speed_bonus(controller.elapsed, arrow_count) if controller.wrong_moves <= 0 else 0)
+	return "\n" + note if note != "" else ""
+
+
 func _on_tournament_completed(moves: int) -> void:
 	var level: Dictionary = _levels[_index]
 	var result := _session.record(_index + 1, level["board"].remaining_count(), level["moves_limit"], moves,
-		controller.wasted_taps, controller.elapsed)
+		controller.wasted_taps, controller.elapsed, controller.wrong_moves)
 	var detail := "%d moves  -  %d wasted  -  %s" % [moves, controller.wasted_taps, format_seconds(controller.elapsed)]
 	var stars := 0
 	if result["ended"]:
@@ -565,6 +573,7 @@ func _on_tournament_completed(moves: int) -> void:
 	else:
 		stars = result["stars"]
 		detail += "\n%d points" % result["points"]
+		detail += _score_note(level["board"].remaining_count())
 		if result["new_best"]:
 			detail += "  -  new best!"
 		else:

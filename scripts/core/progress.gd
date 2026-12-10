@@ -154,8 +154,10 @@ func spend(price: int) -> bool:
 ## "new_badges", "points", "best_points", "new_best"}.
 ## `moves_limit` is the level's original limit (not including extra moves).
 ## `seconds` is how long the attempt took (-1 when unknown: no speed bonus).
+## `wrong_moves` counts every wasted tap including undone ones (-1: same as
+## wasted_taps); it only changes the score, never stars or coins.
 ## Returns {} for impossible inputs and changes nothing.
-func record_result(level_id: int, arrow_count: int, moves_limit: int, moves_used: int, wasted_taps: int, seconds: float = -1.0) -> Dictionary:
+func record_result(level_id: int, arrow_count: int, moves_limit: int, moves_used: int, wasted_taps: int, seconds: float = -1.0, wrong_moves: int = -1) -> Dictionary:
 	if level_id < 1 or arrow_count < 1 or moves_limit < arrow_count \
 			or moves_used < arrow_count or wasted_taps < 0 or wasted_taps > moves_used:
 		push_error("record_result: inconsistent result for level %d" % level_id)
@@ -168,7 +170,8 @@ func record_result(level_id: int, arrow_count: int, moves_limit: int, moves_used
 	var first := not levels.has(level_id)
 	var old_stars := stars_of(level_id)
 	var old_points := points_of(level_id)
-	var points := Economy.level_points(stars, seconds, arrow_count)
+	var wrong := wasted_taps if wrong_moves < 0 else wrong_moves
+	var points := Economy.level_points(stars, seconds, arrow_count, wrong)
 	var earned := 0
 	if first:
 		earned = (Economy.CLEAR_BASE_COINS + Economy.COINS_PER_STAR * stars) * multiplier
