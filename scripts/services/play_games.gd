@@ -41,7 +41,29 @@ var profile_note := "Google Play Games profile. Change your name and picture in 
 ## launch, so a second tap may do nothing.
 var sign_in_hint := ""
 
+## Daily and weekly tournament leaderboard ids ("" = not configured).
+## Monthly ids come from the tournament server, one board per month.
+var tournament_ids: Dictionary = {"daily": "", "weekly": ""}
+
+const TOURNAMENT_KEYS: Dictionary = {"daily": "tournament_daily", "weekly": "tournament_weekly"}
+## Play Games time spans (PlayGamesLeaderboardVariant.TimeSpan). Monthly has
+## no span of its own: each month is a fresh board read as ALL_TIME.
+const TOURNAMENT_SPANS: Dictionary = {"daily": 0, "weekly": 1, "monthly": 2}
+## Seconds between tries of a result that could not be sent.
+const TOURNAMENT_RETRY_SECONDS := 30.0
+
+## Winners' hour data per kind: {"top": [{"rank","name","score"}], "mine": {"rank","score"} or {}, "loaded": bool}.
+var _results: Dictionary = {}
+## Leaderboard id -> kind of a results request in flight.
+var _results_for: Dictionary = {}
+
+## The top scores and the player's own score arrived for a tournament.
+signal tournament_results_changed(kind: String)
+
 var _plugin: Object
+var _tournaments: TournamentService
+## Leaderboard id -> [kind, period_id, score] of a tournament submit in flight.
+var _t_in_flight: Dictionary = {}
 var _progress: Progress
 var _save: SaveService
 ## Leaderboard id -> [tier, score] of a submit waiting for its answer.
@@ -74,6 +96,9 @@ func start(progress: Progress, save: SaveService, plugin: Object = null, config_
 	_plugin.userAuthenticated.connect(_on_authenticated)
 	_plugin.scoreSubmitted.connect(_on_score_submitted)
 	_plugin.currentPlayerLoaded.connect(_on_current_player_loaded)
+	if tournaments_supported():
+		_plugin.topScoresLoaded.connect(_on_top_scores_loaded)
+		_plugin.scoreLoaded.connect(_on_player_score_loaded)
 	_plugin.imageStored.connect(_on_image_stored)
 	# Play Games v2 signs returning players in silently; this asks for the result.
 	# Game Center shows Apple's sign-in sheet or a "Welcome back" banner.
@@ -116,6 +141,112 @@ func sync(tier: int) -> bool:
 	_in_flight[id] = [tier, score]
 	_plugin.submitScore(id, score)
 	return true
+
+
+## Tournament mode needs the Google Play Games plugin: it is hidden on iOS
+## (Game Center), on desktop and anywhere the plugin is missing.
+func tournaments_supported() -> bool:
+	return _plugin != null and not (_plugin is GameCenterBridge)
+
+
+## Leaderboard id of a tournament: daily and weekly are ours, monthly comes
+## from the server ("" = not available, the card says "Coming soon").
+func tournament_board(kind: String) -> String:
+	if kind == "monthly":
+		return _tournaments.schedule.periods[kind]["leaderboard_id"] if _tournaments != null and _tournaments.schedule.periods.has(kind) else ""
+	return str(tournament_ids.get(kind, ""))
+
+
+## Starts the periodic retry of unsent tournament results.
+func bind_tournaments(service: TournamentService) -> void:
+	_tournaments = service
+	var timer := Timer.new()
+	timer.wait_time = TOURNAMENT_RETRY_SECONDS
+	timer.timeout.connect(sync_all_tournaments)
+	add_child(timer)
+	timer.start()
+
+
+## Opens Google's leaderboard screen for a tournament. False if it cannot.
+func show_tournament_leaderboard(kind: String) -> bool:
+	var id := tournament_board(kind)
+	if not tournaments_supported() or not signed_in or id == "":
+		return false
+	_plugin.showLeaderboardForTimeSpan(id, TOURNAMENT_SPANS[kind])
+	return true
+
+
+## Sends the period total of `kind` if Play Games does not have it yet. Only
+## while the same period is still running: a result of an ended period is
+## never sent. Returns true when a submit was started.
+func sync_tournament(kind: String) -> bool:
+	if _tournaments == null or not tournaments_supported() or not signed_in:
+		return false
+	var id := tournament_board(kind)
+	var state := _tournaments.state
+	var period := state.period_id(kind)
+	var score := state.score_to_submit(kind)
+	if id == "" or score < 0 or _t_in_flight.has(id) or not _tournaments.accepting(kind, period):
+		return false
+	_t_in_flight[id] = [kind, period, score]
+	_plugin.submitScore(id, score)
+	return true
+
+
+## What was last loaded for the winners' hour of `kind`.
+func tournament_results(kind: String) -> Dictionary:
+	return _results.get(kind, {"top": [], "mine": {}, "loaded": false})
+
+
+## Asks Play Games for the top 3 and the player's own rank on the tournament's
+## board, with the same time span the leaderboard screen uses (DAILY, WEEKLY,
+## or ALL_TIME for the monthly board). False if it cannot ask.
+func load_tournament_results(kind: String) -> bool:
+	var id := tournament_board(kind)
+	if not tournaments_supported() or not signed_in or id == "":
+		return false
+	_results_for[id] = kind
+	var span: int = TOURNAMENT_SPANS[kind]
+	_plugin.loadTopScores(id, span, 0, 3, true)
+	_plugin.loadPlayerScore(id, span, 0)
+	return true
+
+
+func _on_top_scores_loaded(leaderboard_id: String, json: String) -> void:
+	if not _results_for.has(leaderboard_id):
+		return
+	var kind: String = _results_for[leaderboard_id]
+	var data: Variant = JSON.parse_string(json)
+	var top: Array[Dictionary] = []
+	if typeof(data) == TYPE_DICTIONARY and typeof(data.get("scores")) == TYPE_ARRAY:
+		for raw in data["scores"]:
+			if typeof(raw) == TYPE_DICTIONARY and top.size() < 3:
+				top.append({"rank": int(raw.get("rank", top.size() + 1)),
+					"name": str(raw.get("scoreHolderDisplayName", "Player")), "score": int(raw.get("rawScore", 0))})
+	var entry := tournament_results(kind).duplicate()
+	entry["top"] = top
+	entry["loaded"] = true
+	_results[kind] = entry
+	tournament_results_changed.emit(kind)
+
+
+func _on_player_score_loaded(leaderboard_id: String, json: String) -> void:
+	if not _results_for.has(leaderboard_id):
+		return
+	var kind: String = _results_for[leaderboard_id]
+	var data: Variant = JSON.parse_string(json)
+	var mine := {}
+	if typeof(data) == TYPE_DICTIONARY and int(data.get("rank", 0)) > 0:
+		mine = {"rank": int(data["rank"]), "score": int(data.get("rawScore", 0))}
+	var entry := tournament_results(kind).duplicate()
+	entry["mine"] = mine
+	_results[kind] = entry
+	tournament_results_changed.emit(kind)
+
+
+func sync_all_tournaments() -> void:
+	for kind in TournamentSchedule.KINDS:
+		sync_tournament(kind)
 
 
 func _on_authenticated(is_authenticated: bool) -> void:
@@ -162,6 +293,12 @@ func _load_picture() -> void:
 
 
 func _on_score_submitted(is_submitted: bool, leaderboard_id: String) -> void:
+	if _t_in_flight.has(leaderboard_id):
+		var sent: Array = _t_in_flight[leaderboard_id]
+		_t_in_flight.erase(leaderboard_id)
+		if is_submitted and _tournaments != null:
+			_tournaments.state.mark_sent(sent[0], sent[1], sent[2])  # ignored if the period moved on
+		return
 	if not _in_flight.has(leaderboard_id):
 		return
 	var entry: Array = _in_flight[leaderboard_id]
@@ -175,6 +312,7 @@ func _on_score_submitted(is_submitted: bool, leaderboard_id: String) -> void:
 
 func _load_config(path: String) -> void:
 	leaderboard_ids = ["", ""]
+	tournament_ids = {"daily": "", "weekly": ""}
 	if not FileAccess.file_exists(path):
 		return
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -186,3 +324,5 @@ func _load_config(path: String) -> void:
 		return
 	for tier in TIER_KEYS.size():
 		leaderboard_ids[tier] = str(boards.get(TIER_KEYS[tier], "")).strip_edges()
+	for kind in TOURNAMENT_KEYS:
+		tournament_ids[kind] = str(boards.get(TOURNAMENT_KEYS[kind], "")).strip_edges()

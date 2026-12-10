@@ -2,6 +2,42 @@
 
 Reverse chronological. See `instructions.md` §8 for entry requirements.
 
+## 2026-12-10 — Winners' hour, and the live Play Games boards
+
+Owner request: the server now sends `closes_at` (ends_at minus 1 hour) and `phase` ("open" or "results") per tournament. The Winners' hour section of the owner's brief was not attached; this follows the owner's message.
+
+### Added
+- **Contract change (requested by the owner):** `closes_at` (ISO 8601 UTC, after `starts_at`, not after `ends_at`) and `phase` (`open` or `results`) are now required fields; a missing or invalid one counts as no connection.
+- From `closes_at` to `ends_at`, by server time only (never the device clock), or whenever the server says `results`: no new rounds, no recorded clears, no submits for that tournament. A round finished then says "Winners' hour has started. This score did not count." The other tournaments keep playing.
+- The card in winners' hour shows the top 3 (Play Games `loadTopScores`, DAILY / WEEKLY / ALL_TIME span like the leaderboard screen), the player's own rank (`loadPlayerScore`) and "next round in" a countdown to `ends_at`. Results reload at most once a minute.
+- `data/play_games.json`: `tournament_daily` `CgkI49CE1KgPEAIQBA`, `tournament_weekly` `CgkI49CE1KgPEAIQBQ` (all three boards published in Play Console; monthly `CgkI49CE1KgPEAIQBg` comes from the server).
+
+### Checked (Windows, Godot 4.7.2)
+- 970 tests pass, 0 failed; 2720 level/transform pairs solvable.
+- Not done: the winners' hour on a device (the live server is only "open" outside its last hour), Play Games sign-in and real leaderboard reads, which need a key registered in Play Console.
+
+## 2026-12-10 — Tournament mode (Android), branch `multiplayer`
+
+Owner brief: Daily, Weekly and Monthly tournaments on Google Play Games leaderboards, internet required, same seeded levels for everyone in a period. Not merged to `main`, not released.
+
+### Added
+- `seeded_rng.gd` (SplitMix64, first 16 hex chars of the seed as the 64-bit state), `tournament_levels.gd` (seeded shuffle of the 200-level pack, transform per level, turner levels rotations only, seeded colour order, source moves/countdown/flip timing kept), `tournament_schedule.gd` (response parsing, server-time clock, 10-minute refresh rule), `tournament_state.gd` (own save `user://tournament.json`; resets when the period changes), `tournament_service.gd` (HTTP fetch, gate, level cache), `tournament_session.gd` (scoring with the normal `Economy` rules, never touching `Progress`), `tournament_screen.gd` (three cards).
+- Play Games: `tournament_daily`/`tournament_weekly` ids in `data/play_games.json` (empty until the owner creates them, `docs/release.md` §6b), leaderboard opened with DAILY / WEEKLY / ALL_TIME spans, totals sent after each clear, queued and retried every 30 s only while the same period runs.
+- Home: Normal / Tournament switch, shown only when the Play Games plugin is present (hidden on iOS, desktop, tests).
+- `GameController.fixed_color_order`: tournaments play the period's colour order on every attempt; Normal mode still draws randomly.
+- `data/tournaments.json` (`api_base`, pack, timeout, refresh), fixtures in `tests/fixtures/`, `tools/check_tournament_levels.gd` (all levels under all allowed transforms).
+
+### Server contract used (unchanged from the brief)
+`GET {api_base}/v1/tournaments` returns `server_time` and, per `daily`/`weekly`/`monthly`, `period_id`, `starts_at`, `ends_at` (ISO 8601 UTC, `...Z`), `seed` (64 lowercase hex) and `leaderboard_id` (null for daily/weekly; null monthly = "Coming soon"). A non-200, bad JSON or any missing field counts as no connection.
+
+### Decisions
+- Hints, undo and extra moves still cost Normal-mode coins in tournaments; no coins, stars or badges are earned there.
+- Ads follow the same `AdPolicy` rules, counting the tournament level index.
+
+### Checked
+- Windows, Godot 4.7.2: `tests/run_tests.gd` 949 passed, 0 failed. `tools/check_tournament_levels.gd`: 2720 level/transform pairs (both packs, every allowed transform), 0 failed.
+- Not done: any run on a device, real server, Play Console boards.
+
 ## 2026-11-23 — Levels 101–200 frozen; Android update prepared
 
 Owner: the Play Store version has 100 levels per mode; the 200-level version was deployed first on Apple and now goes to Play as an update.

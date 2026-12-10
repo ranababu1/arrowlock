@@ -69,6 +69,9 @@ var flip_period: float = 0.0
 var color_count: int = 0
 ## This attempt's colour order (indices 0..COLOR_CHOICES-1, drawn with Palette.PASTELS).
 var color_sequence: Array[int] = []
+## When set (tournaments), every attempt uses this colour order instead of a
+## random one, so everyone in a period plays the same order.
+var fixed_color_order: Array[int] = []
 ## Random source for colours. Seed it for repeatable tests.
 var rng := RandomNumberGenerator.new()
 
@@ -121,7 +124,10 @@ func restart() -> void:
 	color_sequence.clear()
 	_colors.clear()
 	_fair_id = -1
-	if color_count > 0:
+	if color_count > 0 and fixed_color_order.size() >= color_count:
+		color_sequence = fixed_color_order.slice(0, color_count)
+		_recolor()
+	elif color_count > 0:
 		var pool: Array[int] = []
 		for i in COLOR_CHOICES:
 			pool.append(i)

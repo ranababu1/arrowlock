@@ -6,6 +6,7 @@ extends Control
 signal level_chosen(index: int)
 signal settings_requested
 signal profile_requested
+signal tournament_requested
 
 const COLUMNS := 5
 ## Pixels of vertical movement before a press becomes a scroll drag.
@@ -15,6 +16,10 @@ var _repo: PuzzleRepository
 var _progress: Progress
 var _level_buttons: Array[Button] = []
 var mode_label: Label
+## Shows the Normal / Tournament switch. Set before setup; only Android with
+## Play Games turns it on.
+var tournament_enabled := false
+var tournament_button: Button
 var _scroll: ScrollContainer
 var _tracking := false
 var _dragging := false
@@ -100,6 +105,8 @@ func _build(focus_index: int) -> void:
 
 	root.add_child(_header())
 	root.add_child(_chips())
+	if tournament_enabled:
+		root.add_child(_mode_switch())
 	root.add_child(_mode_line())
 	root.add_child(_continue_button(focus_index))
 
@@ -167,6 +174,30 @@ func _mode_line() -> Control:
 	rules.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(rules)
 	return box
+
+
+## Normal (this screen) or Tournament.
+func _mode_switch() -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var normal := Button.new()
+	normal.text = "Normal"
+	normal.theme_type_variation = "PrimaryButton"
+	normal.disabled = true
+	normal.focus_mode = Control.FOCUS_NONE
+	normal.custom_minimum_size = Vector2(0, 52)
+	normal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(normal)
+	tournament_button = Button.new()
+	tournament_button.text = "Tournament"
+	tournament_button.focus_mode = Control.FOCUS_NONE
+	tournament_button.custom_minimum_size = Vector2(0, 52)
+	tournament_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tournament_button.pressed.connect(func() -> void:
+		if not _suppress_press:
+			tournament_requested.emit())
+	row.add_child(tournament_button)
+	return row
 
 
 func _chip(glyph: String, color: Color, text: String) -> Control:
