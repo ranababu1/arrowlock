@@ -71,6 +71,7 @@ func _initialize() -> void:
 	_test_version_text()
 	_test_economy_balance()
 	_test_speed_score()
+	_test_wrong_move_scoring()
 	_test_ad_policy()
 	_test_ads_service()
 	_test_ads_tracking()
@@ -1876,6 +1877,68 @@ func _test_economy_balance() -> void:
 			perfect.record_result(id, arrows, limit, arrows, 0)
 		_check(careless_ok, "%s: a one-star player can buy a Hint on every level" % Difficulty.name_of(tier))
 		_check(perfect.coins <= Economy.START_COINS + levels.size() * 60 * Economy.HARD_REWARD_MULTIPLIER, "%s: a perfect run earns a bounded number of coins (%d)" % [Difficulty.name_of(tier), perfect.coins])
+
+
+func _test_wrong_move_scoring() -> void:
+	_check(Economy.PAR_SECONDS_PER_ARROW == 3.0 and Economy.SPEED_BONUS_MAX == 200, "par is 3 s per arrow, bonus max 200")
+	# 10 arrows: par is 30 s.
+	_check(Economy.speed_bonus(30.0, 10) == 100, "bonus at par is 100")
+	_check(Economy.speed_bonus(60.0, 10) == 67, "bonus at twice par is 67")
+	_check(Economy.speed_bonus(15.0, 10) == 133, "bonus at half par is 133")
+	_check(Economy.speed_bonus(0.0, 10) == 200, "an instant solve still earns 200")
+	# Each tier, 3 stars (300 base) and 2 stars (200 base).
+	var bonus := Economy.speed_bonus(30.0, 10)
+	_check(Economy.level_points(3, 30.0, 10, 0) == 300 + bonus, "0 wrong: stars + speed bonus")
+	_check(Economy.level_points(3, 30.0, 10, 1) == 300, "1 wrong: stars only, no bonus")
+	_check(Economy.level_points(3, 30.0, 10, 2) == 240, "2 wrong: 80% of the star points")
+	_check(Economy.level_points(3, 30.0, 10, 3) == 150, "3 wrong: 50% of the star points")
+	_check(Economy.level_points(3, 30.0, 10, 4) == 0 and Economy.level_points(3, 30.0, 10, 9) == 0, "4 or more wrong: 0 points")
+	_check(Economy.level_points(1, 1.0, 10, 2) == 80 and Economy.level_points(1, 1.0, 10, 3) == 50, "tiers on a 1-star clear")
+	_check(Economy.level_points(2, 1.0, 5, 3) == 100, "3 wrong on 2 stars")
+	_check(Economy.level_points(3, 0.0, 5) == Economy.MAX_LEVEL_POINTS, "the maximum is unchanged (500)")
+	# Notes for the results screen.
+	_check(Economy.score_note(0, 142) == "Speed bonus +142", "note: speed bonus")
+	_check(Economy.score_note(1, 0) == "1 wrong move: no speed bonus", "note: 1 wrong")
+	_check(Economy.score_note(2, 0) == "2 wrong moves: -20%", "note: 2 wrong")
+	_check(Economy.score_note(3, 0) == "3 wrong moves: -50%", "note: 3 wrong")
+	_check(Economy.score_note(4, 0) == "4 wrong moves: 0 points", "note: 4 wrong")
+
+	# The controller: undo never erases a wrong move; restart resets the count.
+	var rows := [[0, 0, "right"], [1, 0, "up"]]
+	var c := _controller_for(_board(3, 1, rows), 10)
+	c.tap(Vector2i(0, 0))
+	c.tap(Vector2i(0, 0))
+	_check(c.wrong_moves == 2 and c.wasted_taps == 2, "blocked taps count as wrong moves")
+	c.undo()
+	_check(c.wasted_taps == 1 and c.wrong_moves == 2, "undo does not erase a wrong move")
+	c.undo()
+	_check(c.wrong_moves == 2, "undoing every wasted tap still leaves the wrong moves")
+	c.restart()
+	_check(c.wrong_moves == 0 and c.wasted_taps == 0, "restart resets the count")
+
+	# Progress: 4+ wrong moves still clears the level, with stars and coins unchanged.
+	var p := Progress.new()
+	var coins_before := p.coins
+	var r := p.record_result(1, 3, 20, 7, 4, 5.0)
+	_check(r["points"] == 0 and p.is_cleared(1) and r["stars"] == 2 and r["coins_earned"] == (Economy.CLEAR_BASE_COINS + Economy.COINS_PER_STAR * 2) and p.coins == coins_before + r["coins_earned"], "4+ wrong still clears: stars and coins unchanged")
+	var undone := p.record_result(2, 3, 20, 3, 0, 5.0, 2)
+	_check(undone["stars"] == 3 and undone["points"] == 240, "wrong moves count even when undone (stars follow the final wasted taps)")
+	var default := p.record_result(3, 3, 20, 5, 2, 5.0)
+	_check(default["points"] == Economy.level_points(default["stars"], 5.0, 3, 2), "without an explicit count the wasted taps are used")
+	_check(p.record_result(1, 3, 20, 3, 0, 5.0)["new_best"] and p.points_of(1) > 0, "a better clear later raises the best")
+	var best := p.points_of(1)
+	p.record_result(1, 3, 20, 7, 4, 5.0)
+	_check(p.points_of(1) == best, "a worse clear never lowers the best")
+
+	# Tournaments use the same rules.
+	var service := _tournament_service(float(TournamentSchedule.parse_time("2026-12-10T08:15:00Z")))
+	service.handle_response(true, 200, _fixture("tournaments_ok.json"))
+	var session := TournamentSession.new(service, "daily")
+	_check(session.record(1, 3, 6, 3, 1, 5.0, 1)["points"] == 200, "tournament: 1 wrong move, no bonus")
+	_check(session.record(2, 3, 6, 3, 1, 5.0, 3)["points"] == 100, "tournament: 3 wrong moves, 50%")
+	_check(session.record(3, 3, 6, 3, 0, 5.0, 4)["points"] == 0, "tournament: 4 wrong moves, 0 points")
+	_check(session.record(4, 3, 6, 3, 0, 5.0)["points"] == Economy.level_points(3, 5.0, 3), "tournament: clean clear gets the bonus")
+	service.free()
 
 
 func _test_speed_score() -> void:

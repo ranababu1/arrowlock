@@ -333,7 +333,7 @@ func _refresh_leaderboard() -> void:
 		leaderboard_button.disabled = false
 	else:
 		var shown_as := " You appear as %s." % _play_games.player_name if _play_games.player_name != "" else ""
-		leaderboard_caption.text = "Your %s score is posted automatically. Each level counts its best clear: 100 points per star plus a speed bonus.%s" % [Difficulty.name_of(tier), shown_as]
+		leaderboard_caption.text = "Your %s score is posted automatically. Each level counts its best clear: 100 points per star plus a speed bonus for a clean clear. Wrong moves cost points: 1 loses the bonus, 2 lose 20%%, 3 lose 50%%, 4 or more score 0.%s" % [Difficulty.name_of(tier), shown_as]
 		leaderboard_button.text = "Show leaderboard"
 		leaderboard_button.disabled = false
 

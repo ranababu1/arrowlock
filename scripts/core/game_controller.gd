@@ -54,6 +54,9 @@ var state: State = State.PLAYING
 var moves_limit: int = 0
 var moves_used: int = 0
 var wasted_taps: int = 0
+## Every wasted tap of this attempt. Unlike wasted_taps, undo never lowers it;
+## only restart() resets it. It drives the score penalty.
+var wrong_moves: int = 0
 ## Moves added by continuing after a loss in this attempt (0 = none yet).
 var extra_moves_granted: int = 0
 ## Seconds allowed between taps; 0 means the level has no clock.
@@ -113,6 +116,7 @@ func restart() -> void:
 	state = State.PLAYING
 	moves_used = 0
 	wasted_taps = 0
+	wrong_moves = 0
 	extra_moves_granted = 0
 	moves_limit = _original_limit
 	time_left = countdown
@@ -228,6 +232,7 @@ func tap(pos: Vector2i) -> bool:
 	var exit_dir := _exit_direction(id)
 	if exit_dir == "":
 		wasted_taps += 1
+		wrong_moves += 1
 		_history.append(_entry({"id": id, "blocked": true}, before))
 		move_blocked.emit(id, MoveValidator.first_blocker(board, id))
 		_recolor()
@@ -235,6 +240,7 @@ func tap(pos: Vector2i) -> bool:
 		return false
 	if color_count > 0 and color_of(id) != needed_color():
 		wasted_taps += 1
+		wrong_moves += 1
 		_history.append(_entry({"id": id, "blocked": true}, before))
 		wrong_color.emit(id)
 		_recolor()

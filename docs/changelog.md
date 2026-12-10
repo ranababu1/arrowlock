@@ -2,6 +2,23 @@
 
 Reverse chronological. See `instructions.md` §8 for entry requirements.
 
+## 2026-12-11 — Scoring: wrong-move penalties and a longer par time (1.1.0, Android build 41)
+
+Owner request. Version name stays 1.1.0; Android version code is now **41** (Play already has 40 in review; set locally in `export_presets.cfg`, not touched here). Nothing was built or published.
+
+### Changed
+- `Economy.PAR_SECONDS_PER_ARROW` 1.5 to **3.0**. The curve is the same (`200 * par / (par + seconds)`, max 200): at par 100, at twice par 67, at half par 133.
+- **Wrong moves** = every wasted tap of the attempt (blocked tap or wrong colour). New `GameController.wrong_moves`: undo does not lower it, restart resets it. (`wasted_taps`, which undo does lower, still decides the stars.)
+- New level score, `Economy.level_points(stars, seconds, arrows, wrong_moves)`: 0 wrong = 100 x stars + speed bonus; 1 = 100 x stars; 2 = 80% of that; 3 = 50%; 4 or more = 0 points. Whole points. The level still counts as cleared, and stars and coins are unchanged. The maximum per level stays 500.
+- Applies to Normal mode and tournaments alike (`TournamentSession.record` uses the same function).
+- The win panel shows the breakdown ("Speed bonus +142", "1 wrong move: no speed bonus", "2 wrong moves: -20%", "4 wrong moves: 0 points"). The Profile leaderboard caption explains the penalties.
+
+### Kept
+- Existing per-level best scores were saved under the old formula. They are **not migrated**; a best never decreases, so an old best can stay higher than the new rules would give.
+
+### Tests
+- New `_test_wrong_move_scoring`: bonus at par, 2x par and 0.5x par; each wrong-move tier; undo not clearing the count; restart resetting it; 4+ wrong still clears; tournament scoring. 1002 passed, 0 failed.
+
 ## 2026-12-10 — Android build number corrected to 40
 
 Play Console already has version code 39 (the 1.0.0 in production), so 1.1.0 is built as **code 40**. Only the local export setting (`export_presets.cfg`, gitignored) changes, so no code or version name changes. Entries below that say build 39 are superseded by this one. Nothing was built or published from this repo.

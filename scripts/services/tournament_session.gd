@@ -2,7 +2,7 @@ class_name TournamentSession
 extends RefCounted
 ## One tournament as the game screen plays it: which tournament (`kind`), which
 ## period, its level list, and the rules for recording a clear. Scoring is the
-## normal one (Economy: 100 per star plus the speed bonus). Nothing here
+## normal one (Economy: 100 per star plus the speed bonus, cut by wrong moves). Nothing here
 ## touches Progress, so coins, badges and Normal mode stay untouched.
 
 var service: TournamentService
@@ -29,7 +29,7 @@ func is_current() -> bool:
 ## {"ended": bool, "stars", "points", "best_points", "new_best", "total"}.
 ## "ended" is true when the period is over or in its winners' hour ("closed"
 ## is true then): nothing is recorded (or sent).
-func record(index: int, arrow_count: int, moves_limit: int, moves_used: int, wasted_taps: int, seconds: float) -> Dictionary:
+func record(index: int, arrow_count: int, moves_limit: int, moves_used: int, wasted_taps: int, seconds: float, wrong_moves: int = -1) -> Dictionary:
 	if not is_current():
 		# "closed": the period still runs but its winners' hour has begun.
 		return {"ended": true, "closed": service.period_active(kind, period_id)}
@@ -39,7 +39,8 @@ func record(index: int, arrow_count: int, moves_limit: int, moves_used: int, was
 		return {"ended": false, "stars": 0, "points": 0, "best_points": 0, "new_best": false,
 			"total": service.state.total(kind)}
 	var stars := Economy.stars_for(wasted_taps, moves_limit - arrow_count)
-	var points := Economy.level_points(stars, seconds, arrow_count)
+	var wrong := wasted_taps if wrong_moves < 0 else wrong_moves
+	var points := Economy.level_points(stars, seconds, arrow_count, wrong)
 	var new_best := service.state.record(kind, period_id, index, points)
 	return {"ended": false, "stars": stars, "points": points,
 		"best_points": service.state.best_points(kind, index), "new_best": new_best,
